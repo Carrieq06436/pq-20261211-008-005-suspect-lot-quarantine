@@ -59,14 +59,14 @@ test('CSV 下载与历史 JSON 绑定，后续签收不会串到旧版', async t
   assert.equal(before.headers.get('content-type'), 'text/csv; charset=utf-8');
   assert.equal(before.headers.get('content-disposition'), 'attachment; filename="S-001-r5.csv"');
   const acceptedCsv = await before.text();
-  assert.match(acceptedCsv, /"B-21","4","consumed","accepted"/u);
+  assert.match(acceptedCsv, /"B-21","4","consumed","正常","accepted"/u);
   const submit = await app.post('handoff', {
     orderId, recipient: '项目导师', location: '接收室', receipt: 'H-19',
   }, 'handoff_http');
   assert.equal(submit.status, 201);
   const latest = await app.get('/api/orders/' + orderId + '/trace.csv');
   assert.equal(latest.headers.get('content-disposition'), 'attachment; filename="S-001-r6.csv"');
-  assert.match(await latest.text(), /"delivered","检验岗位","H-19"/u);
+  assert.match(await latest.text(), /"正常","delivered","检验岗位","H-19"/u);
   const repeat = await app.get('/api/orders/' + orderId + '/trace.csv?revision=' + old);
   assert.equal(await repeat.text(), acceptedCsv);
   const history = await (await app.get('/api/orders/' + orderId + '/trace?revision=' + old)).json();
@@ -85,7 +85,7 @@ test('CSV 逐字段引用，保留逗号及引号并避免表达式解释', asyn
   const content = await reply.text();
   assert.equal(content.split('\r\n').length, 3);
   assert.match(content, /"2","S-001","'=样机, ""外壳""","S-001\/1"/u);
-  assert.match(content, /"held","reserved","",""/u);
+  assert.match(content, /"held","正常","reserved","",""/u);
 });
 
 test('资源缓存规则区分入口与内容哈希模块，静态请求不读取仓库数据', async t => {

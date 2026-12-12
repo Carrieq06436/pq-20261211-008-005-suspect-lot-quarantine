@@ -24,8 +24,19 @@ async function get(page, pathname) {
 }
 
 async function create(page) {
+  await openCreate(page);
   await form(page, {样机名称: '压力测量外壳', 小组: '桥接组', 试制工艺: {option: 'milling'}, 样机件数: '2'}, '提交工单');
   await waitState(page, '待备料');
+}
+
+async function openCreate(page) {
+  const summary = page.locator('.create-card summary');
+  if (await page.locator('.create-card input[name="title"]').isHidden()) await summary.click();
+}
+
+async function openOrder(page, title) {
+  await page.locator('.order', {hasText: title}).click();
+  await page.locator('.workspace .panel-heading').getByText(title).waitFor();
 }
 
 async function plan(page, station, lot) {
@@ -89,28 +100,125 @@ async function downloadCsv(page, revision) {
   return content;
 }
 
-async function confirmFrozenSelection(page, csv) {
+async function confirmFrozenSelection(page, csv, csvRevision) {
+  const board = await get(page, '/api/board');
+  const from = board.revision;
+  const next = from + 1;
   const advanced = await page.request.post('/api/actions/station', {
     headers: {'x-operation-id': 'late_shift_update'},
-    data: {revision: 11, stationId: 'P-01', enabled: false, reason: '下班交接'},
+    data: {revision: from, stationId: 'P-01', enabled: false, reason: '下班交接'},
   });
   assert.equal(advanced.status(), 201);
   await button(page, '刷新工作台').click();
-  await page.getByText('工单台版次 12', {exact: true}).waitFor();
+  await page.getByText(`工单台版次 ${next}`, {exact: true}).waitFor();
   const switchRevision = button(page, '切换到最新版次');
   await switchRevision.waitFor();
-  await page.getByText('当前查看版次 11', {exact: true}).waitFor();
-  assert.equal(await downloadCsv(page, 11), csv);
+  await page.getByText(`当前查看版次 ${from}`, {exact: true}).waitFor();
+  assert.equal(await downloadCsv(page, from), csv);
   await switchRevision.click();
-  await page.getByText('当前查看版次 12', {exact: true}).waitFor();
-  const newCsv = await downloadCsv(page, 12);
-  assert.equal(newCsv.replaceAll('"12","S-001"', '"11","S-001"'), csv);
+  await page.getByText(`当前查看版次 ${next}`, {exact: true}).waitFor();
+  const newCsv = await downloadCsv(page, next);
+  assert.equal(newCsv.replaceAll(`"${next}","S-001"`, `"${from}","S-001"`), csv);
+  assert.equal(csvRevision, from);
+}
+
+async function quarantineLoop(page, get) {
+  await button(page, '工单办理').click();
+  await openCreate(page);
+  await form(page, {样机名称: '封存改签外壳', 小组: '桥接组', 试制工艺: {option: 'milling'}, 样机件数: '1'}, '提交工单');
+  await waitState(page, '待备料');
+  await openOrder(page, '封存改签外壳');
+  await plan(page, 'M-02', 'B-21');
+  await waitState(page, '已备料');
+
+  await button(page, '材料台账').click();
+  await info(page, '材料台账').waitFor();
+  await form(page, {材料批: {option: 'B-21'}, 封存原因: '厚度标签疑似错标'}, '发起封存');
+  await page.getByRole('heading', {name: '板材 B-21 · 封存中'}).waitFor();
+  const sealedStock = await get(page, '/api/stock');
+  const sealedLot = sealedStock.lots.find(lot => lot.id === 'B-21');
+  assert.equal(sealedLot.status, 'sealed');
+  assert.equal(sealedLot.frozen, 12);
+  assert.equal(sealedLot.available, 0);
+
+  await button(page, '工单办理').click();
+  await page.getByText('封存', {exact: true}).first().waitFor();
+  await page.getByText(/材料批 B-21 已封存/u).waitFor();
+  assert.equal(await button(page, '开始试制').isDisabled(), true);
+  await page.getByLabel('改签到材料批', {exact: true}).selectOption('B-22');
+  await button(page, '改签材料批').click();
+  await page.getByRole('status').filter({hasText: /办理成功/u}).waitFor();
+  await waitState(page, '已备料');
+  const moved = await get(page, '/api/orders/S-002');
+  assert.equal(moved.attempt.material.lotId, 'B-22');
+  assert.equal((await get(page, '/api/stock')).lots.find(lot => lot.id === 'B-21').frozen, 14);
+
+  await button(page, '材料台账').click();
+  await info(page, '材料台账').waitFor();
+  const sealedCard = page.locator('.hold-card', {hasText: '板材 B-21'});
+  await sealedCard.getByLabel('核验说明').fill('复检厚度合格');
+  await sealedCard.getByRole('button', {name: '核验解封'}).click();
+  await page.getByRole('status').filter({hasText: /办理成功/u}).waitFor();
+  await page.getByText('发起封存', {exact: true}).waitFor();
+  const released = (await get(page, '/api/stock')).lots.find(lot => lot.id === 'B-21');
+  assert.equal(released.status, 'active');
+  assert.equal(released.available, 14);
+
+  await button(page, '工单办理').click();
+  await waitState(page, '已备料');
+  await openCreate(page);
+  await form(page, {样机名称: '阻燃支架', 小组: '桥接组', 试制工艺: {option: 'printing'}, 样机件数: '1'}, '提交工单');
+  await waitState(page, '待备料');
+  await openOrder(page, '阻燃支架');
+  await plan(page, 'P-01', 'F-08');
+  await waitState(page, '已备料');
+  await form(page, {操作员: '台班三'}, '开始试制');
+  await waitState(page, '试制中');
+  await finish(page, 'made', '成型完成待终检');
+  await waitState(page, '待终检');
+  await form(page, {检验员: '核验二', 孔距: {option: 'yes'}, 承托: {option: 'yes'}}, '提交终检');
+  await waitState(page, '待交接');
+
+  await button(page, '材料台账').click();
+  await info(page, '材料台账').waitFor();
+  await form(page, {材料批: {option: 'F-08'}, 封存原因: '阻燃等级标签存疑'}, '发起封存');
+  await button(page, '交接清单').click();
+  await info(page, '样机交接').waitFor();
+  await page.getByText(/材料批 F-08 封存中/u).waitFor();
+  assert.equal(await page.getByRole('button', {name: '确认样机交接'}).count(), 0);
+
+  await button(page, '材料台账').click();
+  await info(page, '材料台账').waitFor();
+  const f08Card = page.locator('.hold-card', {hasText: '成型材 F-08'});
+  await f08Card.getByLabel('判废说明').fill('确认阻燃等级错标');
+  await f08Card.getByRole('button', {name: '判废停用'}).click();
+  await page.getByRole('row', {name: /成型材 F-08[\s\S]*判废停用/u}).waitFor();
+  const scrapped = (await get(page, '/api/stock')).lots.find(lot => lot.id === 'F-08');
+  assert.equal(scrapped.status, 'scrapped');
+  assert.equal(scrapped.available, 0);
+  assert.ok(scrapped.scrapped.remaining > 0);
+
+  await button(page, '交接清单').click();
+  await info(page, '样机交接').waitFor();
+  const handoffList = await get(page, '/api/transfers');
+  assert.equal(handoffList.items.some(item => item.id === 'S-003'), false,
+    '判废失效的试次必须退出交接清单');
+  await button(page, '工单办理').click();
+  await openOrder(page, '阻燃支架');
+  await page.getByText(/材料批 F-08 已判废停用/u).waitFor();
+  const scrappedOrder = await get(page, '/api/orders/S-003');
+  assert.equal(scrappedOrder.phase, 'failed');
+  assert.equal(scrappedOrder.attempt.status, 'invalid');
+  const traceReport = await get(page, '/api/orders/S-003/trace');
+  assert.equal(traceReport.attempts[0].inspection.passed, true);
+  assert.ok(traceReport.events.some(event => event.kind === 'lot_scrapped'));
 }
 
 export async function journey(page, host, capture) {
   await firstScreen(page, host, capture);
   await create(page);
   await reserveWithLostReceipt(page);
+  await capture('workorder_opened');
   await pauseAndResume(page);
   await form(page, {操作员: '台班一'}, '开始试制');
   await waitState(page, '试制中');
@@ -121,7 +229,7 @@ export async function journey(page, host, capture) {
   await button(page, '查看该单追溯').click();
   await info(page, '压力测量外壳 · 追溯').waitFor();
   const early = await downloadCsv(page, 6);
-  assert.match(early, /"B-21","4","consumed","failed"/u);
+  assert.match(early, /"B-21","4","consumed","正常","failed"/u);
   await capture('first_trace');
 
   await button(page, '工单办理').click();
@@ -155,7 +263,7 @@ export async function journey(page, host, capture) {
   await button(page, '查看该单追溯').click();
   await info(page, '压力测量外壳 · 追溯').waitFor();
   const final = await downloadCsv(page, 11);
-  assert.match(final, /"B-22","4","consumed","delivered","核验一","G-16"/u);
+  assert.match(final, /"B-22","4","consumed","正常","delivered","核验一","G-16"/u);
   const prior = await get(page, '/api/orders/S-001/trace?revision=6');
   const report = await get(page, '/api/orders/S-001/trace');
   assert.equal(prior.order.phase, 'failed');
@@ -163,7 +271,17 @@ export async function journey(page, host, capture) {
   assert.equal(report.order.phase, 'delivered');
   assert.equal(report.attempts.length, 2);
   assert.equal(report.consumption, 8);
-  await confirmFrozenSelection(page, final);
+  await quarantineLoop(page, get);
+  await capture('quarantine_completed');
+  await button(page, '工单办理').click();
+  await openOrder(page, '压力测量外壳');
+  await button(page, '查看该单追溯').click();
+  await info(page, '压力测量外壳 · 追溯').waitFor();
+  const latestTrace = await get(page, '/api/orders/S-001/trace');
+  const latestCsv = await downloadCsv(page, latestTrace.revision);
+  assert.match(latestCsv, /"B-22","4","consumed","正常","delivered","核验一","G-16"/u);
+  await confirmFrozenSelection(page, latestCsv, latestTrace.revision);
   await capture('final_trace');
-  return {early, final, prior, report, lots};
+  const quarantineStock = await get(page, '/api/stock');
+  return {early, final, prior, report, lots, quarantine: quarantineStock};
 }

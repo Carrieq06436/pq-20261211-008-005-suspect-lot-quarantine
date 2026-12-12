@@ -2,19 +2,28 @@ import {entry, requireRule} from './rules.js';
 
 export function amounts(lot) {
   const reserved = Object.values(lot.reserved).reduce((sum, value) => sum + value, 0);
+  const physical = lot.received - lot.consumed - reserved;
+  const frozen = lot.status === 'sealed' ? physical : 0;
   return {
     received: lot.received,
     consumed: lot.consumed,
     reserved,
-    available: lot.received - lot.consumed - reserved,
+    frozen,
+    available: lot.status === 'active' ? physical : 0,
   };
 }
 
 export function assessLot(lot, method, pieces) {
   const quantity = method.unitsPerPiece * pieces;
-  const {available} = amounts(lot);
+  const {available, frozen} = amounts(lot);
   if (lot.material !== method.material) {
     return {ok: false, code: 'material_mismatch', reason: '该用料与试制工艺不匹配', quantity, available};
+  }
+  if (lot.status === 'sealed') {
+    return {ok: false, code: 'lot_sealed', reason: '该材料批封存中，禁止新备料选用', quantity, available, frozen};
+  }
+  if (lot.status === 'scrapped') {
+    return {ok: false, code: 'lot_scrapped', reason: '该材料批已判废停用', quantity, available};
   }
   if (available < quantity) {
     return {ok: false, code: 'stock_short', reason: '该批材料可用量不足', quantity, available};
@@ -51,6 +60,10 @@ export function inventory(state) {
     id: lot.id,
     name: lot.name,
     material: lot.material,
+    status: lot.status,
+    quarantine: lot.quarantine,
+    scrapped: lot.scrapped,
+    history: lot.history,
     ...amounts(lot),
     reservations: Object.entries(lot.reserved).map(([attempt, quantity]) => ({attempt, quantity})),
   }));

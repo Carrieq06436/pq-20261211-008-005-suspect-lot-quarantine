@@ -2,6 +2,7 @@ import {methods} from './catalog.js';
 import {reserve, settle} from './inventory.js';
 import {assignment, begin, finish, setStation} from './stations.js';
 import {certify, dispatch} from './custody.js';
+import {assertHandoff, assertStartable, relot as changeLot, releaseLot, scrapLot, sealLot} from './holds.js';
 import {entry, notice, requireRule, text, whole} from './rules.js';
 
 function create(state, input, at) {
@@ -35,6 +36,7 @@ function plan(state, order, input, at) {
 function start(state, order, input, at) {
   allow(order, ['reserved']);
   const current = order.attempts.at(-1);
+  assertStartable(entry(state.lots, current.material.lotId, '材料批'));
   const station = assignment(state, current.stationId, methods[order.method], order.pieces, true);
   const operator = text(input.operator, '操作员', 40);
   settle(state, current.id, current.material, 'consumed');
@@ -84,17 +86,26 @@ const transitions = {
   },
   handoff(state, order, input, at) {
     allow(order, ['accepted']);
+    const attempt = order.attempts.at(-1);
+    assertHandoff(entry(state.lots, attempt.material.lotId, '材料批'));
     const receipt = text(input.receipt, '签收编号', 40);
     const used = Object.values(state.orders).some(candidate =>
-      candidate.attempts.some(attempt => attempt.handoff?.receipt === receipt));
+      candidate.attempts.some(item => item.handoff?.receipt === receipt));
     requireRule(!used, 'receipt_used', '签收编号已用于另一笔交接', 409);
-    dispatch(order, order.attempts.at(-1), input, at);
+    dispatch(order, attempt, input, at);
+  },
+  relot(state, order, input, at) {
+    allow(order, ['reserved']);
+    changeLot(state, order, input, at);
   },
 };
 
 export function apply(state, action, input, at) {
   if (action === 'create') return create(state, input, at);
   if (action === 'station') return setStation(state, input, at);
+  if (action === 'seal') return sealLot(state, input, at);
+  if (action === 'release') return releaseLot(state, input, at);
+  if (action === 'scrap') return scrapLot(state, input, at);
   requireRule(Object.hasOwn(transitions, action), 'unknown_action', '此操作不存在', 404);
   const order = entry(state.orders, input.orderId, '工单');
   transitions[action](state, order, input, at);

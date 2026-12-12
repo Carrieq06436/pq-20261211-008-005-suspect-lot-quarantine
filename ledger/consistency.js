@@ -1,14 +1,14 @@
 import {methods} from '../workshop/catalog.js';
 
 const phaseStates = {
-  draft: [null],
+  draft: [null, 'canceled'],
   reserved: ['reserved'],
   running: ['running'],
-  failed: ['failed', 'rejected'],
-  checking: ['checking'],
-  accepted: ['accepted'],
+  failed: ['failed', 'rejected', 'invalid', 'canceled'],
+  checking: ['checking', 'invalid'],
+  accepted: ['accepted', 'invalid'],
   delivered: ['delivered'],
-  canceled: [null, 'canceled', 'failed', 'rejected'],
+  canceled: [null, 'canceled', 'failed', 'rejected', 'invalid'],
 };
 const stockStates = {
   reserved: 'held',
@@ -18,8 +18,11 @@ const stockStates = {
   rejected: 'consumed',
   accepted: 'consumed',
   delivered: 'consumed',
+  invalid: 'consumed',
   canceled: 'released',
 };
+const terminal = ['failed', 'rejected', 'invalid'];
+const lotStatuses = ['active', 'sealed', 'scrapped'];
 
 function check(condition, detail) {
   if (!condition) throw new Error('工单台账一致性错误 ' + detail);
@@ -39,8 +42,9 @@ function attemptIndex(floor) {
       const key = id + '/' + (index + 1);
       const {material, inspection, handoff} = attempt;
       const lot = floor.lots[material.lotId];
-      const terminal = ['failed', 'rejected'].includes(attempt.status);
-      check(attempt.id === key && (attempt === last || terminal), key + ' 尝试顺序');
+      const isTerminal = terminal.includes(attempt.status)
+        || (attempt.status === 'canceled' && attempt !== last);
+      check(attempt.id === key && (attempt === last || isTerminal), key + ' 尝试顺序');
       check(floor.stations[attempt.stationId]?.methods.includes(method.id), key + ' 工位');
       check(lot?.material === method.material && material.quantity === method.unitsPerPiece * order.pieces,
         key + ' 材料');
@@ -62,6 +66,9 @@ function attemptIndex(floor) {
       if (attempt.status === 'rejected') {
         check(inspection?.passed === false, key + ' 缺退回终检');
       }
+      if (attempt.status === 'invalid') {
+        check(lot.status === 'scrapped', key + ' 判废失效缺少批次判废事实');
+      }
       if (attempt.status === 'delivered') {
         check(handoff?.pieces === order.pieces && !receipts.has(handoff.receipt), key + ' 签收冲突');
         receipts.add(handoff.receipt);
@@ -79,6 +86,14 @@ export function checkFloor(floor) {
     check(station.id === id && station.active === (active.get(id) ?? null), id + ' 占用不一致');
   }
   for (const [id, lot] of Object.entries(floor.lots)) {
+    check(lotStatuses.includes(lot.status), id + ' 封存状态无效');
+    check(Array.isArray(lot.history), id + ' 封存台账缺失');
+    if (lot.status === 'sealed') {
+      check(lot.quarantine?.at && !lot.quarantine.scrappedAt, id + ' 封存记录缺失');
+    }
+    if (lot.status === 'scrapped') {
+      check(lot.quarantine?.scrappedAt && lot.scrapped?.at, id + ' 判废记录缺失');
+    }
     const holds = hold.get(id) ?? new Map();
     const balance = Object.entries(lot.reserved);
     check(lot.id === id && balance.length === holds.size, id + ' 预留条目');

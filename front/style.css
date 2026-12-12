@@ -42,6 +42,17 @@ button:disabled { opacity: .58; cursor: default; }
 .phase { white-space: nowrap; background: #edf1f1; border-radius: .25rem; font-size: .78rem; padding: .1rem .3rem; }
 .phase.running, .phase.accepted { background: #d9efe7; }
 .phase.failed { background: #ffecd9; }
+.phase.invalid { background: #f3d9d2; }
+.phase-wrap { display: flex; align-items: center; gap: .3rem; flex-shrink: 0; }
+.lot-flag { white-space: nowrap; border-radius: .25rem; font-size: .72rem; padding: .1rem .3rem; }
+.lot-flag.sealed { background: #fbe7c2; color: #7a5410; }
+.lot-flag.scrapped { background: #f3d9d2; color: #853719; }
+.hold-banner { background: #fdf3dd; border: 1px solid #e2c584; color: #6f5010; border-radius: .4rem; padding: .5rem .6rem; }
+.scrap-banner { background: #f9e4de; border: 1px solid #d9a194; color: #853719; border-radius: .4rem; padding: .5rem .6rem; }
+.hold-panel, .quarantine { border-top: 1px solid var(--rule); padding-top: .7rem; margin-bottom: .8rem; }
+.hold-note { color: #7a5410; }
+.scrap-note { color: #853719; }
+.hold-card { margin-bottom: .6rem; }
 .facts { display: grid; gap: .5rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr)); padding-block: .45rem; }
 dt, .compact { color: #526663; font-size: .85rem; }
 dd { margin: 0; }

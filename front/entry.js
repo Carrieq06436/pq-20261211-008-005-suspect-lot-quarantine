@@ -1,11 +1,12 @@
 import {atRevision, json, mutate, orderPath, RequestError} from './api.js';
-import {bench, workOrder} from './bench.js';
+import {bench} from './bench.js';
 import {button, field, form, input, node, title} from './dom.js';
 
 const extensions = {
   materials: () => import('./materials.js'),
   handoffs: () => import('./handoffs.js'),
   trace: () => import('./trace.js'),
+  workorder: () => import('./workorder.js'),
 };
 
 const app = document.querySelector('#app');
@@ -132,6 +133,8 @@ async function assemble(view, signal) {
   if (view === 'order') {
     if (!order) return node('section', {class: 'empty'}, '请选择工单查看办理进度');
     const detail = await atRevision(orderPath(order), revision, signal);
+    const {workOrder} = await extensions.workorder();
+    if (signal.aborted) return null;
     return workOrder(detail, send, openTrace, () => show('handoffs'));
   }
   const module = await extensions[view]();

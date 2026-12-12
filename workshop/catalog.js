@@ -21,6 +21,7 @@ const station = (id, title, methods, maxPieces) => ({
 
 const lot = (id, name, material, received) => ({
   id, name, material, received, consumed: 0, reserved: {},
+  status: 'active', quarantine: null, scrapped: null, history: [],
 });
 
 export function newFloor() {
@@ -51,4 +52,11 @@ export const phases = {
   accepted: '待交接',
   delivered: '已交接',
   canceled: '已撤单',
+  invalid: '批次判废失效',
+};
+
+export const lotPhases = {
+  active: '正常',
+  sealed: '封存中',
+  scrapped: '判废停用',
 };
